@@ -67,7 +67,7 @@
     "immutable": "^5.1.9",
     "jsonata": "^2.2.2",
     "postcss": "^8.5.26",
-    "serialize-javascript": "^7.0.7",
+    "serialize-javascript": "^7.1.4",
     "uuid": "^11.1.1"
   },
   "scripts": {
