@@ -1,0 +1,149 @@
+name: Combine Dependabot PRs
+
+on:
+  workflow_dispatch:
+
+permissions:
+  contents: write
+  pull-requests: write
+
+concurrency:
+  group: combine-dependabot
+  cancel-in-progress: false
+
+jobs:
+  combine:
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          ref: ${{ github.event.repository.default_branch }}
+          fetch-depth: 0
+
+      - name: Combine updates and replace PRs
+        uses: actions/github-script@v9
+        with:
+          script: |
+            const { execFileSync } = require("node:child_process");
+            const git = (...args) => execFileSync("git", args, {
+              encoding: "utf8",
+              stdio: ["ignore", "pipe", "pipe"],
+            }).trim();
+
+            const { owner, repo } = context.repo;
+            const base = context.payload.repository.default_branch;
+
+            const pulls = await github.paginate(github.rest.pulls.list, {
+              owner,
+              repo,
+              state: "open",
+              base,
+              per_page: 100,
+            });
+
+            const updates = pulls
+              .filter(pr =>
+                pr.user.login === "dependabot[bot]" &&
+                pr.head.repo?.full_name === `${owner}/${repo}`
+              )
+              .sort((a, b) => a.number - b.number);
+
+            if (updates.length < 2) {
+              core.notice("Fewer than two open Dependabot PRs; nothing to combine.");
+              return;
+            }
+
+            git("config", "user.name", "github-actions[bot]");
+            git("config", "user.email",
+              "41898282+github-actions[bot]@users.noreply.github.com");
+
+            const branch =
+              `automation/dependabot-${context.runId}-${process.env.GITHUB_RUN_ATTEMPT}`;
+
+            git("switch", "-c", branch);
+
+            // Merge the exact heads we inspected. Stop before closing anything
+            // if any updates conflict.
+            for (const pr of updates) {
+              const ref = `refs/remotes/dependabot/pr-${pr.number}`;
+              git("fetch", "origin", `pull/${pr.number}/head:${ref}`);
+
+              if (git("rev-parse", ref) !== pr.head.sha) {
+                throw new Error(
+                  `PR #${pr.number} changed during this run. Run the workflow again.`
+                );
+              }
+
+              try {
+                git("merge", "--no-ff", "--no-edit", ref);
+              } catch (error) {
+                try { git("merge", "--abort"); } catch {}
+                throw new Error(
+                  `Could not merge PR #${pr.number}. ` +
+                  `The original PRs have been left open.\n` +
+                  String(error.stderr || error.message)
+                );
+              }
+            }
+
+            git("push", "--set-upstream", "origin", branch);
+
+            const body = [
+              "Combines these Dependabot updates:",
+              "",
+              ...updates.map(pr => `- #${pr.number}: ${pr.title}`),
+              "",
+              "Created by the manually triggered Combine Dependabot PRs workflow.",
+            ].join("\n");
+
+            const { data: combined } = await github.rest.pulls.create({
+              owner,
+              repo,
+              base,
+              head: branch,
+              title: "chore(deps): combine Dependabot updates",
+              body,
+            });
+
+            core.notice(`Created ${combined.html_url}`);
+
+            // Only close originals after the replacement exists. Leave any
+            // PR that received a newer update open.
+            const failures = [];
+            for (const pr of updates) {
+              try {
+                const { data: current } = await github.rest.pulls.get({
+                  owner, repo, pull_number: pr.number,
+                });
+
+                if (
+                  current.state !== "open" ||
+                  current.head.sha !== pr.head.sha
+                ) {
+                  core.warning(`Skipped changed or closed PR #${pr.number}.`);
+                  continue;
+                }
+
+                await github.rest.pulls.update({
+                  owner,
+                  repo,
+                  pull_number: pr.number,
+                  state: "closed",
+                });
+              } catch (error) {
+                failures.push(pr.number);
+                core.warning(`Could not close PR #${pr.number}: ${error.message}`);
+              }
+            }
+
+            await core.summary
+              .addLink("Combined Dependabot PR", combined.html_url)
+              .write();
+
+            if (failures.length) {
+              core.setFailed(
+                `Combined PR created, but manually close: ${failures.join(", ")}`
+              );
+            }
