@@ -55,7 +55,7 @@
     "registry": "https://registry.npmjs.org"
   },
   "dependencies": {
-    "@keload/node-red-dxp": "^1.34.0",
+    "@keload/node-red-dxp": "^2.5.0",
     "teleproto": "^1.229.0"
   },
   "devDependencies": {
