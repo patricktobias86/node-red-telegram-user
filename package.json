@@ -55,7 +55,7 @@
     "registry": "https://registry.npmjs.org"
   },
   "dependencies": {
-    "@keload/node-red-dxp": "^1.34.0",
+    "@keload/node-red-dxp": "^2.5.0",
     "teleproto": "^1.229.0"
   },
   "devDependencies": {
@@ -67,7 +67,7 @@
     "immutable": "^5.1.9",
     "jsonata": "^2.2.2",
     "postcss": "^8.5.26",
-    "serialize-javascript": "^7.0.7",
+    "serialize-javascript": "^7.1.6",
     "uuid": "^11.1.1"
   },
   "scripts": {
